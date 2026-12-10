@@ -1,0 +1,68 @@
+// Mesures DAX de départ pour le modèle Power BI construit sur la couche gold.
+// À valider dans Power BI Desktop (non testées automatiquement).
+//
+// Modèle attendu :
+//   gold_dim_date[date]                     1 -> * gold_fact_opportunity_snapshot_daily[snapshot_date]
+//   gold_dim_date[date]                     1 -> * gold_fact_stage_transition[transition_date]   (relation inactive possible)
+//   gold_dim_stage[stage_name]              1 -> * gold_fact_opportunity_snapshot_daily[stage_name]
+//   gold_dim_opportunity[opportunity_id]    1 -> * gold_fact_opportunity_snapshot_daily[opportunity_id]
+// Marquer gold_dim_date comme table de dates.
+// Les montants sont dans plusieurs devises : filtrer currency_code (segment) ou ajouter une table de taux.
+
+Pipeline ouvert (fin de période) =
+VAR _jour = LASTDATE ( gold_dim_date[date] )
+RETURN
+    CALCULATE (
+        SUM ( gold_fact_opportunity_snapshot_daily[amount] ),
+        _jour,
+        gold_fact_opportunity_snapshot_daily[is_closed] = FALSE ()
+    )
+
+Pipeline pondéré (fin de période) =
+VAR _jour = LASTDATE ( gold_dim_date[date] )
+RETURN
+    CALCULATE (
+        SUM ( gold_fact_opportunity_snapshot_daily[weighted_amount] ),
+        _jour,
+        gold_fact_opportunity_snapshot_daily[is_closed] = FALSE ()
+    )
+
+Opportunités ouvertes (fin de période) =
+VAR _jour = LASTDATE ( gold_dim_date[date] )
+RETURN
+    CALCULATE (
+        DISTINCTCOUNT ( gold_fact_opportunity_snapshot_daily[opportunity_id] ),
+        _jour,
+        gold_fact_opportunity_snapshot_daily[is_closed] = FALSE ()
+    )
+
+Pipeline M-1 =
+CALCULATE ( [Pipeline ouvert (fin de période)], DATEADD ( gold_dim_date[date], -1, MONTH ) )
+
+Variation pipeline vs M-1 % =
+DIVIDE ( [Pipeline ouvert (fin de période)] - [Pipeline M-1], [Pipeline M-1] )
+
+Opportunités glissées =
+CALCULATE (
+    DISTINCTCOUNT ( gold_fact_opportunity_snapshot_daily[opportunity_id] ),
+    gold_fact_opportunity_snapshot_daily[close_date_slipped] = TRUE ()
+)
+
+Affaires gagnées =
+CALCULATE (
+    COUNTROWS ( gold_fact_stage_transition ),
+    gold_fact_stage_transition[to_stage] = "Closed Won"
+)
+
+Affaires perdues =
+CALCULATE (
+    COUNTROWS ( gold_fact_stage_transition ),
+    gold_fact_stage_transition[to_stage] = "Closed Lost"
+)
+
+Taux de gain % =
+DIVIDE ( [Affaires gagnées], [Affaires gagnées] + [Affaires perdues] )
+
+Durée moyenne dans l'étape (jours) =
+AVERAGE ( gold_fact_stage_transition[days_in_from_stage] )
+// à utiliser avec gold_fact_stage_transition[from_stage] en axe
